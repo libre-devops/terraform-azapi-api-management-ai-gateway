@@ -1,0 +1,15 @@
+<policies>
+  <inbound>
+    <base />
+    <llm-token-limit counter-key="${counter_key}"%{ if tokens_per_minute != null } tokens-per-minute="${tokens_per_minute}"%{ endif }%{ if token_quota != null } token-quota="${token_quota}" token-quota-period="${token_quota_period}"%{ endif } estimate-prompt-tokens="${estimate_prompt_tokens}"%{ if remaining_tokens_header != null } remaining-tokens-header-name="${remaining_tokens_header}"%{ endif }%{ if remaining_quota_tokens_header != null } remaining-quota-tokens-header-name="${remaining_quota_tokens_header}"%{ endif }%{ if tokens_consumed_header != null } tokens-consumed-header-name="${tokens_consumed_header}"%{ endif } />
+  </inbound>
+  <backend>
+    <base />
+  </backend>
+  <outbound>
+    <base />
+  </outbound>
+  <on-error>
+    <base />
+  </on-error>
+</policies>

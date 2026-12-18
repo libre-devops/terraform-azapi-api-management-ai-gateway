@@ -1,0 +1,219 @@
+# Provider arguments and blocks this module deliberately does not expose.
+#
+# `just schema-coverage` (and CI) compares every resource in the module with the provider schema and
+# fails on any argument or block the module does not set, any deprecated or removed one it still
+# sets, and a missing timeouts block. A gap left on purpose is listed here with the reason, so the
+# decision is reviewed in the pull request. path is the resource type, then the argument or block,
+# with nested blocks separated by dots. An entry that no longer matches a gap fails the check too.
+#
+# The module builds a gateway for language model APIs rather than wrapping each resource, so most of
+# what is excluded below is resource surface a model API does not use. azapi_resource is generic:
+# its exclusions cover the pool backend, the content safety and embeddings backends, and the Azure
+# Monitor diagnostic, which are child resources of the instance with no tags, location or identity.
+
+exclusions:
+  # --- Model backends ---------------------------------------------------------------------------
+  - path: azurerm_api_management_backend.resource_id
+    reason: >-
+      A management URI for Logic Apps, Function Apps and App Service backends, which the portal links
+      to. A model account is not one of those, and the URL is all API Management calls.
+  - path: azurerm_api_management_backend.credentials
+    reason: >-
+      The gateway authenticates to the model with the authentication-managed-identity policy, not
+      with backend credentials, so no key or certificate is held on the backend.
+  - path: azurerm_api_management_backend.proxy
+    reason: >-
+      Model accounts are reached directly over HTTPS; an outbound proxy is an instance-wide network
+      decision, not a per-model one.
+  - path: azurerm_api_management_backend.service_fabric_cluster
+    reason: >-
+      Service Fabric backends only. A model account is an HTTP backend.
+  - path: azurerm_api_management_backend.circuit_breaker_rule.failure_condition.error_reasons
+    reason: >-
+      The breaker trips on status codes (429 by default), which is how Azure OpenAI reports
+      throttling. Matching on error reasons adds nothing for a model backend.
+  - path: azurerm_api_management_backend.circuit_breaker_rule.failure_condition.percentage
+    reason: >-
+      The breaker trips on a failure count, which is what Microsoft's AI gateway guidance uses, and
+      a count of 1 is what makes a throttled backend leave the pool at once. count and percentage
+      are alternatives; only count is exposed.
+
+  # --- azapi_resource (pool, identity backends, LLM diagnostic) ----------------------------------
+  - path: azapi_resource.create_headers
+    reason: >-
+      Extra request headers. The backend and diagnostic PUTs take none.
+  - path: azapi_resource.create_query_parameters
+    reason: >-
+      Extra query parameters. azapi adds api-version from type; the PUTs take nothing else.
+  - path: azapi_resource.read_headers
+    reason: >-
+      Extra request headers. The GETs take none.
+  - path: azapi_resource.read_query_parameters
+    reason: >-
+      Extra query parameters. The GETs take none besides api-version.
+  - path: azapi_resource.update_headers
+    reason: >-
+      Extra request headers. Updates are PUTs of the same body, which take none.
+  - path: azapi_resource.update_query_parameters
+    reason: >-
+      Extra query parameters. Updates take none besides api-version.
+  - path: azapi_resource.delete_headers
+    reason: >-
+      Extra request headers. The DELETEs take none.
+  - path: azapi_resource.delete_query_parameters
+    reason: >-
+      Extra query parameters. The DELETEs take none besides api-version.
+  - path: azapi_resource.identity
+    reason: >-
+      Backends and diagnostics have no managed identity of their own; they use the instance's.
+  - path: azapi_resource.location
+    reason: >-
+      Child resources of the instance, which carry no location.
+  - path: azapi_resource.tags
+    reason: >-
+      Child resources of the instance, which carry no tags.
+  - path: azapi_resource.locks
+    reason: >-
+      A mutex across azapi resources. API Management serialises its own child writes, and the
+      azurerm resources the module also writes to the instance could not take part in the lock.
+  - path: azapi_resource.retry
+    reason: >-
+      Left at azapi's default. No error from these PUTs is known to clear on a retry.
+  - path: azapi_resource.ignore_body_changes
+    reason: >-
+      Terraform owns the whole body, so a change made in the portal shows as drift.
+  - path: azapi_resource.ignore_casing
+    reason: >-
+      Left at azapi's default, so casing drift in a returned value shows in the plan rather than
+      being hidden.
+  - path: azapi_resource.ignore_missing_property
+    reason: >-
+      Left at azapi's default (true), which also keeps the content safety and embeddings backends'
+      managed identity credential from showing as drift if the service omits it on read.
+  - path: azapi_resource.ignore_null_property
+    reason: >-
+      Left at azapi's default. The module sends no nulls.
+  - path: azapi_resource.ignore_other_items_in_list
+    reason: >-
+      Deprecated by azapi. The module owns every list in the body, so pool members added outside
+      Terraform show as drift.
+  - path: azapi_resource.list_unique_id_property
+    reason: >-
+      Only matters with ignore_other_items_in_list, which the module does not use.
+  - path: azapi_resource.replace_triggers_external_values
+    reason: >-
+      Nothing outside the resource's own name and parent forces a replacement; every body change is
+      an in-place PUT.
+  - path: azapi_resource.replace_triggers_refs
+    reason: >-
+      No body property is create-only in these APIs, so no change needs to force a replacement.
+  - path: azapi_resource.response_export_values
+    reason: >-
+      Nothing in the responses is needed beyond the id azapi already reports.
+  - path: azapi_resource.sensitive_body
+    reason: >-
+      Write-only body. Nothing sent is secret: the backends authenticate with a managed identity.
+  - path: azapi_resource.sensitive_body_version
+    reason: >-
+      Only meaningful with sensitive_body, which the module does not use.
+
+  # --- External cache named value ----------------------------------------------------------------
+  - path: azurerm_api_management_named_value.value
+    reason: >-
+      The connection string holds the cache's access key, so the module only reads it from Key
+      Vault (value_from_key_vault) and never takes it as a plain value into state. An existing
+      secret named value can be used through external_cache.named_value instead.
+
+  # --- APIs --------------------------------------------------------------------------------------
+  - path: azurerm_api_management_api.service_url
+    reason: >-
+      The policy sets the backend (set-backend-service), so a service URL on the API would never be
+      used and would be misleading.
+  - path: azurerm_api_management_api.source_api_id
+    reason: >-
+      Cloning an API is a one-off portal action, not a gateway shape.
+  - path: azurerm_api_management_api.revision_description
+    reason: >-
+      The module keeps one revision (1); revisions are managed by changing the API in place.
+  - path: azurerm_api_management_api.version
+    reason: >-
+      Versioned APIs need a version set the module does not manage. The model API version is the
+      api-version query parameter the client sends, which passes through.
+  - path: azurerm_api_management_api.version_description
+    reason: >-
+      Only meaningful with version, which the module does not use.
+  - path: azurerm_api_management_api.version_set_id
+    reason: >-
+      Only meaningful with version, which the module does not use.
+  - path: azurerm_api_management_api.terms_of_service_url
+    reason: >-
+      Developer portal metadata. An internal model gateway has no terms of service page; add it in
+      the portal or with the api-management-config module if one is published.
+  - path: azurerm_api_management_api.contact
+    reason: >-
+      Developer portal metadata, as terms_of_service_url.
+  - path: azurerm_api_management_api.license
+    reason: >-
+      Developer portal metadata, as terms_of_service_url.
+  - path: azurerm_api_management_api.oauth2_authorization
+    reason: >-
+      Clients authenticate to the gateway with a subscription key; token validation on the way in
+      is a validate-jwt or validate-azure-ad-token policy, which extra_policy_xml takes.
+  - path: azurerm_api_management_api.openid_authentication
+    reason: >-
+      As oauth2_authorization.
+  - path: azurerm_api_management_api.import.wsdl_selector
+    reason: >-
+      SOAP imports only. Model APIs are imported from OpenAPI.
+
+  # --- Wildcard operations -----------------------------------------------------------------------
+  - path: azurerm_api_management_api_operation.request
+    reason: >-
+      A /* wildcard operation passes any request through; describing a request shape would only
+      matter to the developer portal. Import a definition for that.
+  - path: azurerm_api_management_api_operation.response
+    reason: >-
+      As request.
+  - path: azurerm_api_management_api_operation.template_parameter
+    reason: >-
+      The /* template has no named parameters.
+
+  # --- API policy --------------------------------------------------------------------------------
+  - path: azurerm_api_management_api_policy.xml_link
+    reason: >-
+      The module renders the policy itself; extra_policy_xml adds to it.
+
+  # --- Token metrics diagnostic ------------------------------------------------------------------
+  - path: azurerm_api_management_api_diagnostic.frontend_request
+    reason: >-
+      This diagnostic exists to carry token metrics to Application Insights. Request and response
+      bodies hold prompts and completions, which are billed ingestion and often sensitive; llm_logging
+      is the place to opt in to them.
+  - path: azurerm_api_management_api_diagnostic.frontend_response
+    reason: >-
+      As frontend_request.
+  - path: azurerm_api_management_api_diagnostic.backend_request
+    reason: >-
+      As frontend_request.
+  - path: azurerm_api_management_api_diagnostic.backend_response
+    reason: >-
+      As frontend_request.
+
+  # --- Role assignments --------------------------------------------------------------------------
+  - path: azurerm_role_assignment.name
+    reason: >-
+      Left for Azure to generate (a GUID); the module's for_each key identifies the assignment.
+  - path: azurerm_role_assignment.role_definition_name
+    reason: >-
+      The role is set by its built-in id (role_definition_id), so no lookup by name is made.
+  - path: azurerm_role_assignment.condition
+    reason: >-
+      The data-plane roles granted (Cognitive Services OpenAI User and Cognitive Services User)
+      cannot delegate access, so there is nothing for an ABAC condition to constrain.
+  - path: azurerm_role_assignment.condition_version
+    reason: >-
+      Only meaningful with condition, which the module does not use.
+  - path: azurerm_role_assignment.delegated_managed_identity_resource_id
+    reason: >-
+      Cross-tenant (Azure Lighthouse) assignments only. The gateway and the accounts are in the
+      same tenant.

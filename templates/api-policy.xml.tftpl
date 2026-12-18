@@ -1,0 +1,74 @@
+<policies>
+  <inbound>
+    <base />
+%{ if content_safety != null ~}
+    <llm-content-safety backend-id="${content_safety.backend_id}" shield-prompt="${content_safety.shield_prompt}" enforce-on-completions="${content_safety.enforce_on_completions}">
+%{ if length(content_safety.categories) > 0 ~}
+      <categories output-type="${content_safety.output_type}">
+%{ for name, threshold in content_safety.categories ~}
+        <category name="${name}" threshold="${threshold}" />
+%{ endfor ~}
+      </categories>
+%{ endif ~}
+%{ if length(content_safety.blocklists) > 0 ~}
+      <blocklists>
+%{ for id in content_safety.blocklists ~}
+        <id>${id}</id>
+%{ endfor ~}
+      </blocklists>
+%{ endif ~}
+    </llm-content-safety>
+%{ endif ~}
+    <authentication-managed-identity resource="https://cognitiveservices.azure.com"%{ if client_id != null } client-id="${client_id}"%{ endif } output-token-variable-name="ai-gateway-token" ignore-error="false" />
+    <set-header name="Authorization" exists-action="override">
+      <value>@("Bearer " + (string)context.Variables["ai-gateway-token"])</value>
+    </set-header>
+    <set-header name="${subscription_key_header}" exists-action="delete" />
+    <set-query-parameter name="${subscription_key_query}" exists-action="delete" />
+    <set-backend-service backend-id="${backend_id}" />
+%{ if semantic_cache != null ~}
+    <llm-semantic-cache-lookup score-threshold="${semantic_cache.score_threshold}" embeddings-backend-id="${semantic_cache.backend_id}" embeddings-backend-auth="system-assigned" ignore-system-messages="${semantic_cache.ignore_system_messages}"%{ if semantic_cache.max_message_count != null } max-message-count="${semantic_cache.max_message_count}"%{ endif }>
+%{ for expression in semantic_cache.vary_by ~}
+      <vary-by>${expression}</vary-by>
+%{ endfor ~}
+    </llm-semantic-cache-lookup>
+%{ endif ~}
+%{ if token_metric != null ~}
+    <llm-emit-token-metric namespace="${token_metric.namespace}">
+%{ for name in token_metric.dimensions ~}
+      <dimension name="${name}" />
+%{ endfor ~}
+%{ for name, value in token_metric.custom_dimensions ~}
+      <dimension name="${name}" value="${value}" />
+%{ endfor ~}
+    </llm-emit-token-metric>
+%{ endif ~}
+%{ if trimspace(extra.inbound) != "" ~}
+    ${indent(4, trimspace(extra.inbound))}
+%{ endif ~}
+  </inbound>
+  <backend>
+%{ if retry != null ~}
+    <retry condition="@(${join(" || ", [for code in retry.status_codes : "context.Response.StatusCode == ${code}"])})" count="${retry.count}" interval="${retry.interval}" first-fast-retry="true">
+      <forward-request buffer-request-body="true" />
+    </retry>
+%{ else ~}
+    <base />
+%{ endif ~}
+  </backend>
+  <outbound>
+    <base />
+%{ if semantic_cache != null ~}
+    <llm-semantic-cache-store duration="${semantic_cache.duration}" />
+%{ endif ~}
+%{ if trimspace(extra.outbound) != "" ~}
+    ${indent(4, trimspace(extra.outbound))}
+%{ endif ~}
+  </outbound>
+  <on-error>
+    <base />
+%{ if trimspace(extra.on_error) != "" ~}
+    ${indent(4, trimspace(extra.on_error))}
+%{ endif ~}
+  </on-error>
+</policies>
