@@ -12,7 +12,7 @@
   </a>
 </div>
 
-# API Management AI Gateway (azapi)
+# Terraform Azure API Management AI Gateway (azapi)
 
 Turns an existing Azure API Management instance into a gateway for Azure OpenAI and Microsoft
 Foundry models. Per API it creates a backend for each model account, a load-balanced pool when
@@ -28,6 +28,45 @@ is billed. Per-team token limits are rendered as product policies for the
 [![License](https://img.shields.io/github/license/libre-devops/terraform-azapi-api-management-ai-gateway)](./LICENSE)
 
 ---
+
+## Overview
+
+For each entry in `apis`:
+
+- **Model backends**, one per entry in `backends`, named `<api>-<backend>`, with TLS validation and
+  a circuit breaker that trips on a 429 and honours the model's `Retry-After`.
+- **A pool** (`<api>-pool`) when the API has more than one backend. Lower `priority` numbers take
+  all the traffic; a priority group is skipped only while every backend in it has tripped its
+  circuit breaker, which is why the breaker is on by default. `weight` splits traffic inside a
+  priority group. A pool holds up to 30 backends.
+- **The API**, with `/*` operations for GET and POST unless you `import` an OpenAPI definition.
+- **The API policy**, in this order: content safety (if set), a managed identity token for
+  `https://cognitiveservices.azure.com` sent as the `Authorization` header, removal of the
+  subscription key header and query parameter, `set-backend-service` to the pool or the single
+  backend, the semantic cache lookup (if set), the token metric (if set), then your
+  `extra_policy_xml`. The `api_policy_xml` output shows exactly what was applied.
+- **Role assignments** for `principal_id` on each account, once per account and role however many
+  APIs use it: Cognitive Services OpenAI User for `azure-openai` and `openai-v1` APIs and for
+  embeddings, Cognitive Services User for `azure-ai` APIs and content safety.
+- **Product links** for each entry in `products`.
+
+Products, subscriptions and loggers stay in the api-management-config module. `team_quotas`
+renders one `llm-token-limit` policy per team (`product_policy_xml`) to put on the team's product:
+a limit per minute, a quota per hour, day, week, month or year, or both, counted per subscription
+by default or per product with `counter_key = "@(context.Product.Id)"`. Product policies run at the
+`<base />` of the API policy, so the limit applies before the request reaches the model.
+
+### Compatibility
+
+| `compatibility` | Clients call | Backend URL per account |
+|-----------------|--------------|-------------------------|
+| `azure-openai` (default) | `/<path>/deployments/<deployment>/chat/completions` | `https://<subdomain>.openai.azure.com/openai` |
+| `azure-ai` | the Azure AI Model Inference API, model named in the body | `https://<subdomain>.services.ai.azure.com/models` |
+| `openai-v1` | the Azure OpenAI v1 API (`/<path>/chat/completions`) | `https://<subdomain>.openai.azure.com/openai/v1` |
+
+The subdomain defaults to the account name, which is what the cognitive-account module sets.
+Pass `custom_subdomain_name` on the account when it differs, or `url` on a backend to set the URL
+outright.
 
 ## Usage
 
@@ -77,45 +116,6 @@ module "api_management_config" {
 Clients call `<gateway URL>/openai/deployments/<deployment>/chat/completions?api-version=...` with
 their subscription key in the `api-key` header, so the Azure OpenAI SDKs work unchanged when pointed
 at the gateway.
-
-## What it builds
-
-For each entry in `apis`:
-
-- **Model backends**, one per entry in `backends`, named `<api>-<backend>`, with TLS validation and
-  a circuit breaker that trips on a 429 and honours the model's `Retry-After`.
-- **A pool** (`<api>-pool`) when the API has more than one backend. Lower `priority` numbers take
-  all the traffic; a priority group is skipped only while every backend in it has tripped its
-  circuit breaker, which is why the breaker is on by default. `weight` splits traffic inside a
-  priority group. A pool holds up to 30 backends.
-- **The API**, with `/*` operations for GET and POST unless you `import` an OpenAPI definition.
-- **The API policy**, in this order: content safety (if set), a managed identity token for
-  `https://cognitiveservices.azure.com` sent as the `Authorization` header, removal of the
-  subscription key header and query parameter, `set-backend-service` to the pool or the single
-  backend, the semantic cache lookup (if set), the token metric (if set), then your
-  `extra_policy_xml`. The `api_policy_xml` output shows exactly what was applied.
-- **Role assignments** for `principal_id` on each account, once per account and role however many
-  APIs use it: Cognitive Services OpenAI User for `azure-openai` and `openai-v1` APIs and for
-  embeddings, Cognitive Services User for `azure-ai` APIs and content safety.
-- **Product links** for each entry in `products`.
-
-Products, subscriptions and loggers stay in the api-management-config module. `team_quotas`
-renders one `llm-token-limit` policy per team (`product_policy_xml`) to put on the team's product:
-a limit per minute, a quota per hour, day, week, month or year, or both, counted per subscription
-by default or per product with `counter_key = "@(context.Product.Id)"`. Product policies run at the
-`<base />` of the API policy, so the limit applies before the request reaches the model.
-
-### Compatibility
-
-| `compatibility` | Clients call | Backend URL per account |
-|-----------------|--------------|-------------------------|
-| `azure-openai` (default) | `/<path>/deployments/<deployment>/chat/completions` | `https://<subdomain>.openai.azure.com/openai` |
-| `azure-ai` | the Azure AI Model Inference API, model named in the body | `https://<subdomain>.services.ai.azure.com/models` |
-| `openai-v1` | the Azure OpenAI v1 API (`/<path>/chat/completions`) | `https://<subdomain>.openai.azure.com/openai/v1` |
-
-The subdomain defaults to the account name, which is what the cognitive-account module sets.
-Pass `custom_subdomain_name` on the account when it differs, or `url` on a backend to set the URL
-outright.
 
 ## Tiers
 
@@ -190,16 +190,16 @@ threshold, a blocklist matches, or with `shield_prompt` on (the default), a prom
 `account` can be a Content Safety account or an AIServices account. The module creates a backend
 with a managed identity credential and grants Cognitive Services User on the account.
 
-## Why azapi, and the api-version variables
+## API versions and schema validation
 
-azurerm covers most of this, so most resources are azurerm. Three parts have no azurerm resource:
+Three parts are azapi resources, each at an api-version input:
 
-- A **Pool** backend. `azurerm_api_management_backend` takes only `http` and `soap` backends.
+- A **Pool** backend.
 - Backends that authenticate with a **managed identity credential**, which `llm-content-safety` and
   `llm-semantic-cache-lookup` need.
 - The **Azure Monitor diagnostic** with `largeLanguageModel` settings.
 
-These go through azapi at `backend_api_version` (default `2024-05-01`, the newest generally
+They use `backend_api_version` (default `2024-05-01`, the newest generally
 available version with pools; `session_affinity` needs `2024-10-01-preview` or later) and
 `diagnostic_api_version` (default `2024-06-01-preview`, the first with LLM logging; no generally
 available version has it yet). Bump either from your root module when Microsoft publishes a newer
